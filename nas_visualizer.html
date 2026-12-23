@@ -347,14 +347,14 @@
   var itemDrag = null, newDrag = null, rackDrag = null, routerDrag = null, selRackId = 0, rackDelArm = 0;
   var hoverPending = null, hoverHeld = false;     // pointer hover is checked once per frame, not on every pointermove event
   var worldDirty = true;                          // scene matrices need an update after a move; rayOf() then updates them once
-  var markCamPrev = new THREE.Vector3(1e9, 1e9, 1e9), marksDirty = false, marksTick = 0;   // port rings refresh while the camera moves (throttled) and once it stops
+  var markCamPrev = new THREE.Vector3(1e9, 1e9, 1e9), marksDirty = false;   // port rings refollow the camera while it moves and settle once when it stops
   var nextRackId = 1, nextRackNum = 1, nextInstId = 1, nextEidN = 1;
   var TPL = { gltfScene: null, itemGlb: {}, routerOvl: [] };
   var OVL = {}, PATCH_GLOW = {};
   var raycaster = new THREE.Raycaster();
   var mainsGeo = null;
   var mainsGeoRear = null;
-  var lastMarkCam = new THREE.Vector3(1e9, 1e9, 1e9);
+
 
   var THREE_OK = !!(window.THREE && window.THREE.GLTFLoader);
 
@@ -1889,7 +1889,8 @@
   function updateMarkers() {
     var want = dragWant();
     scene.updateMatrixWorld(true);
-    lastMarkCam.copy(camera.position);
+    markCamPrev.copy(camera.position);
+    var tree = markerTree();
     ALL_ENDPOINTS.forEach(function (ep) {
       var m = ep.marker;
       if (!m) return;
@@ -1898,7 +1899,7 @@
       m.rotation.y = (ep.back ? Math.PI : 0) + (ep.inst.side === 'rear' ? Math.PI : 0);
       var compat = !!want && ep.kind === want;
       /* a ring hides when a solid part (e.g. the PDU body) sits in front of it; snap targets stay visible */
-      m.visible = !ep.cable && epAvailable(ep) && (compat || !isHidden(p));
+      m.visible = !ep.cable && epAvailable(ep) && (compat || !markerHidden(p, tree));
       var eth = ep.kind === 'eth';
       m.material.color.copy(compat ? MARK_OK : (eth ? MARK_ETH : MARK_FREE));
       m.material.opacity = compat ? 1.0 : (want ? 0.2 : (eth ? 0.62 : 0.7));
@@ -2315,17 +2316,11 @@
     );
     camera.lookAt(view.target);
     camera.updateMatrixWorld();
-    /* the rings that are hidden behind solid parts refresh while the camera moves at a low rate (every 4th frame), and
-       once right when it stops: raycasting every endpoint on every frame made orbiting with nothing held choppy */
-    if (cableDrag) { marksDirty = false; marksTick = 0; markCamPrev.copy(camera.position); return; }
+    /* port rings follow the camera while it moves and settle once when it stops; hidden-port checks use a cached BVH */
+    if (cableDrag) { marksDirty = false; markCamPrev.copy(camera.position); return; }
     var moved2 = camera.position.distanceToSquared(markCamPrev);
-    markCamPrev.copy(camera.position);
-    if (moved2 > 0.0004) {
-      marksDirty = true;
-      if (++marksTick >= 4) { marksTick = 0; updateMarkers(); }
-    } else if (marksDirty) {
-      marksDirty = false; marksTick = 0; updateMarkers();
-    }
+    if (moved2 > 0.0004) { updateMarkers(); marksDirty = true; }
+    else if (marksDirty) { marksDirty = false; updateMarkers(); }
   }
 
   function shortest(from, to) {
@@ -3553,6 +3548,7 @@
       renderSlots();
       return;
     }
+    if (markerTreePending) updateMarkers();   // the occlusion tree waited while the item was dragging
   }
 
   /* ---------- moving a rack: side by side (column) or stacked on another rack (level) ---------- */
@@ -3589,9 +3585,10 @@
     if (!cancelled && e && e.clientX != null) moveRackDrag(e);
     rackDrag = null;
     stageEl.style.cursor = '';
-    if (cancelled) { setRackStackPos(d.rack, d.startCol, d.startLevel, d.stack); return; }
+    if (cancelled) { setRackStackPos(d.rack, d.startCol, d.startLevel, d.stack); if (markerTreePending) updateMarkers(); return; }
     if (selRackId !== d.rack.id) { selRackId = d.rack.id; renderRacks(); renderSlots(); }
     fitCamera();
+    if (markerTreePending) updateMarkers();   // the occlusion tree waited while the rack was dragging
   }
 
   /* ---------- putting down a new rack: the + Add rack button, dragged onto the floor or onto a rack top ---------- */
@@ -3693,6 +3690,7 @@
     routerDrag = null;
     stageEl.style.cursor = '';
     if (cancelled) setRouterPos(d.rack, d.startRx, d.startRz);
+    if (markerTreePending) updateMarkers();   // the occlusion tree waited while the router was dragging
   }
 
   function hoverCursor(e) {
@@ -3994,20 +3992,222 @@
     }
   }
 
-  function isHidden(pos) {
-    var d = new THREE.Vector3().subVectors(pos, camera.position);
-    var dist = d.length();
-    raycaster.set(camera.position, d.normalize());
-    raycaster.far = dist;
-    var hits = raycaster.intersectObjects(occluders, true);
-    raycaster.far = Infinity;
-    for (var i = 0; i < hits.length; i++) {
-      if (!meshVisibleUp(hits[i].object)) continue;      // hidden parts (handles, wheels, router) do not hide rings
-      var m = hits[i].object.material;
-      if (m && m.transparent) continue;               // smoked acrylic side panels do not hide rings
-      return hits[i].distance < dist - 26;            // a solid part sits in front of the ring
+
+  /* solid meshes that can hide a port ring: a cached world-space BVH of their opaque triangles. One BVH query per
+     ring is much cheaper than raycasting every occluder triangle, which is what made orbiting choppy. The cache key
+     hashes mesh identities, geometry, sides and world matrices, so any rack/item/cable change rebuilds the tree;
+     while an item, rack or router is being dragged the old tree is kept, and one rebuild runs when the drag ends. */
+  var markerGeoCache = new Map();
+  var markerTreeCache = { sig: 0, data: null, stack: new Array(512) };
+  var markerTreePending = false;
+
+  function markerOccluderMeshes() {
+    var out = [], seen = {};
+    occluders.forEach(function (n) {
+      n.traverse(function (m) {
+        if (!m.isMesh || !m.geometry || seen[m.id]) return;
+        var mt = m.material;
+        if (mt && mt.transparent) return;               // smoked acrylic side panels do not hide rings
+        if (!meshVisibleUp(m)) return;                  // hidden parts (handles, wheels, router) do not hide rings
+        if (!m.geometry.attributes || !m.geometry.attributes.position) return;
+        seen[m.id] = 1;
+        out.push(m);
+      });
+    });
+    return out;
+  }
+
+  function markerOccluderSig(meshes) {
+    var h = 2166136261, count = meshes.length;
+    for (var k = 0; k < count; k++) {
+      var m = meshes[k], mt = m.material;
+      h = Math.imul(h ^ m.id, 16777619);
+      h = Math.imul(h ^ (m.geometry.id || 0), 16777619);
+      h = Math.imul(h ^ ((mt && mt.side) || 0), 16777619);
+      var e = m.matrixWorld.elements;
+      for (var i = 0; i < 16; i++) {
+        var f = Math.round(e[i] * 1e4) | 0;
+        h = Math.imul(h ^ f, 16777619);
+      }
+    }
+    return (h ^ count) >>> 0;
+  }
+
+  function markerBuildTree(meshes) {
+    var items = [], total = 0;
+    for (var mi = 0; mi < meshes.length; mi++) {
+      var m = meshes[mi], mt = m.material, g = m.geometry;
+      var gc = markerGeoCache.get(g);
+      if (!gc) {
+        var pa = g.attributes.position, ia = g.index;
+        var tn = ia ? ia.count / 3 : pa.count / 3;
+        var arr = new Float32Array(tn * 9);
+        var a = pa.array, q = 0;
+        for (var i = 0; i < tn; i++) {
+          var i0 = ia ? ia.getX(i * 3) : i * 3, i1 = ia ? ia.getX(i * 3 + 1) : i0 + 1, i2 = ia ? ia.getX(i * 3 + 2) : i0 + 2;
+          arr[q++] = a[i0 * 3]; arr[q++] = a[i0 * 3 + 1]; arr[q++] = a[i0 * 3 + 2];
+          arr[q++] = a[i1 * 3]; arr[q++] = a[i1 * 3 + 1]; arr[q++] = a[i1 * 3 + 2];
+          arr[q++] = a[i2 * 3]; arr[q++] = a[i2 * 3 + 1]; arr[q++] = a[i2 * 3 + 2];
+        }
+        gc = { tris: arr, n: tn };
+        markerGeoCache.set(g, gc);
+      }
+      /* side code: 0 = FrontSide (cull back faces), 1 = BackSide, 2 = DoubleSide */
+      var sd = mt ? mt.side : 0;
+      if (sd !== 0 && sd !== 1) sd = 2;
+      items.push({ geo: gc, mw: m.matrixWorld.elements, side: sd });
+      total += gc.n;
+    }
+    if (!total) return { tv: null, nodes: 0 };
+    var tv = new Float32Array(total * 9), sideV = new Uint8Array(total);
+    var triMin = new Float32Array(total * 3), triMax = new Float32Array(total * 3);
+    var order = new Int32Array(total);
+    var t = 0;
+    for (var ii = 0; ii < items.length; ii++) {
+      var it = items[ii], src = it.geo.tris, e = it.mw;
+      for (var k = 0; k < it.geo.n; k++, t++) {
+        var b = k * 9, o = t * 9;
+        var minx = 1e30, miny = 1e30, minz = 1e30, maxx = -1e30, maxy = -1e30, maxz = -1e30;
+        for (var v = 0; v < 3; v++) {
+          var x = src[b + v * 3], y = src[b + v * 3 + 1], z = src[b + v * 3 + 2];
+          var wx = e[0] * x + e[4] * y + e[8] * z + e[12];
+          var wy = e[1] * x + e[5] * y + e[9] * z + e[13];
+          var wz = e[2] * x + e[6] * y + e[10] * z + e[14];
+          tv[o + v * 3] = wx; tv[o + v * 3 + 1] = wy; tv[o + v * 3 + 2] = wz;
+          if (wx < minx) minx = wx; if (wx > maxx) maxx = wx;
+          if (wy < miny) miny = wy; if (wy > maxy) maxy = wy;
+          if (wz < minz) minz = wz; if (wz > maxz) maxz = wz;
+        }
+        triMin[t * 3] = minx; triMin[t * 3 + 1] = miny; triMin[t * 3 + 2] = minz;
+        triMax[t * 3] = maxx; triMax[t * 3 + 1] = maxy; triMax[t * 3 + 2] = maxz;
+        sideV[t] = it.side;
+        order[t] = t;
+      }
+    }
+    var cap = Math.max(8, Math.ceil(total / 5) * 2);
+    var nMin = new Float32Array(cap * 3), nMax = new Float32Array(cap * 3);
+    var nLeft = new Int32Array(cap), nRight = new Int32Array(cap), nStart = new Int32Array(cap), nCount = new Int32Array(cap);
+    var ptr = 0;
+    function growNodes() {
+      cap *= 2;
+      var a = new Float32Array(cap * 3); a.set(nMin); nMin = a;
+      a = new Float32Array(cap * 3); a.set(nMax); nMax = a;
+      a = new Int32Array(cap); a.set(nLeft); nLeft = a;
+      a = new Int32Array(cap); a.set(nRight); nRight = a;
+      a = new Int32Array(cap); a.set(nStart); nStart = a;
+      a = new Int32Array(cap); a.set(nCount); nCount = a;
+    }
+    function buildNode(start, end) {
+      if (ptr >= cap) growNodes();
+      var node = ptr++;
+      var bx0 = 1e30, by0 = 1e30, bz0 = 1e30, bx1 = -1e30, by1 = -1e30, bz1 = -1e30;
+      for (var i = start; i < end; i++) {
+        var ti = order[i], m3 = ti * 3;
+        if (triMin[m3] < bx0) bx0 = triMin[m3]; if (triMin[m3 + 1] < by0) by0 = triMin[m3 + 1]; if (triMin[m3 + 2] < bz0) bz0 = triMin[m3 + 2];
+        if (triMax[m3] > bx1) bx1 = triMax[m3]; if (triMax[m3 + 1] > by1) by1 = triMax[m3 + 1]; if (triMax[m3 + 2] > bz1) bz1 = triMax[m3 + 2];
+      }
+      var o3 = node * 3;
+      nMin[o3] = bx0; nMin[o3 + 1] = by0; nMin[o3 + 2] = bz0;
+      nMax[o3] = bx1; nMax[o3 + 1] = by1; nMax[o3 + 2] = bz1;
+      var count = end - start;
+      if (count <= 12) { nLeft[node] = -1; nStart[node] = start; nCount[node] = count; return node; }
+      var ex = bx1 - bx0, ey = by1 - by0, ez = bz1 - bz0;
+      var ax = ex >= ey && ex >= ez ? 0 : (ey >= ez ? 1 : 2);
+      var mid = (ax === 0 ? (bx0 + bx1) : ax === 1 ? (by0 + by1) : (bz0 + bz1)) * 0.5;
+      var i2 = start, j2 = end - 1;
+      while (i2 <= j2) {
+        while (i2 <= j2 && (triMin[order[i2] * 3 + ax] + triMax[order[i2] * 3 + ax]) < mid * 2) i2++;
+        while (i2 <= j2 && (triMin[order[j2] * 3 + ax] + triMax[order[j2] * 3 + ax]) >= mid * 2) j2--;
+        if (i2 <= j2) { var tmp = order[i2]; order[i2] = order[j2]; order[j2] = tmp; i2++; j2--; }
+      }
+      var split = i2;
+      if (split <= start || split >= end) split = (start + end) >> 1;
+      var l = buildNode(start, split), r = buildNode(split, end);
+      nLeft[node] = l; nRight[node] = r; nStart[node] = start; nCount[node] = count;
+      return node;
+    }
+    buildNode(0, total);
+    return { tv: tv, sideV: sideV, order: order, nLeft: nLeft, nRight: nRight, nStart: nStart, nCount: nCount, nMin: nMin, nMax: nMax, nodes: ptr };
+  }
+
+  function markerTree() {
+    var meshes = markerOccluderMeshes();
+    var sig = markerOccluderSig(meshes);
+    var T = markerTreeCache;
+    if (T.data && T.sig === sig) { markerTreePending = false; return T.data; }
+    if (!T.data || (!itemDrag && !rackDrag && !routerDrag)) {
+      T.data = markerBuildTree(meshes);
+      T.sig = sig;
+      markerTreePending = false;
+      return T.data;
+    }
+    markerTreePending = true;                           // keep the last tree while dragging; rebuild after the drop
+    return T.data;
+  }
+
+  /* true when a solid part sits in front of pos (same rule as the old filtered raycast, on the cached BVH) */
+  function markerHidden(pos, d) {
+    if (!d || !d.tv) return false;
+    var cam = camera.position;
+    var dx = pos.x - cam.x, dy = pos.y - cam.y, dz = pos.z - cam.z;
+    var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < 1e-6) return false;
+    var limit = dist - 26;
+    if (limit <= 0) return false;
+    var ux = dx / dist, uy = dy / dist, uz = dz / dist;
+    var ox = cam.x, oy = cam.y, oz = cam.z;
+    var tv = d.tv, sideV = d.sideV, order = d.order, nL = d.nLeft, nR = d.nRight, nS = d.nStart, nC = d.nCount, nMin = d.nMin, nMax = d.nMax;
+    var stack = markerTreeCache.stack, sp = 0;
+    stack[sp++] = 0;
+    var ix = 1 / (Math.abs(ux) > 1e-12 ? ux : (ux < 0 ? -1e-12 : 1e-12));
+    var iy = 1 / (Math.abs(uy) > 1e-12 ? uy : (uy < 0 ? -1e-12 : 1e-12));
+    var iz = 1 / (Math.abs(uz) > 1e-12 ? uz : (uz < 0 ? -1e-12 : 1e-12));
+    while (sp > 0) {
+      var node = stack[--sp], b3 = node * 3;
+      var t1 = (nMin[b3] - ox) * ix, t2 = (nMax[b3] - ox) * ix;
+      var tmin = t1 < t2 ? t1 : t2, tmax = t1 < t2 ? t2 : t1;
+      t1 = (nMin[b3 + 1] - oy) * iy; t2 = (nMax[b3 + 1] - oy) * iy;
+      if (t1 > t2) { var sw = t1; t1 = t2; t2 = sw; }
+      if (t1 > tmin) tmin = t1; if (t2 < tmax) tmax = t2;
+      t1 = (nMin[b3 + 2] - oz) * iz; t2 = (nMax[b3 + 2] - oz) * iz;
+      if (t1 > t2) { var sw2 = t1; t1 = t2; t2 = sw2; }
+      if (t1 > tmin) tmin = t1; if (t2 < tmax) tmax = t2;
+      if (tmin > tmax || tmax < 1e-6 || tmin > limit) continue;
+      var left = nL[node];
+      if (left < 0) {
+        var st = nS[node], en = st + nC[node];
+        for (var k = st; k < en; k++) {
+          var ti = order[k], o = ti * 9;
+          var ax = tv[o], ay = tv[o + 1], az = tv[o + 2];
+          var e1x = tv[o + 3] - ax, e1y = tv[o + 4] - ay, e1z = tv[o + 5] - az;
+          var e2x = tv[o + 6] - ax, e2y = tv[o + 7] - ay, e2z = tv[o + 8] - az;
+          var px = uy * e2z - uz * e2y, py = uz * e2x - ux * e2z, pz = ux * e2y - uy * e2x;
+          var det = e1x * px + e1y * py + e1z * pz;
+          var sd = sideV[ti];
+          if (sd === 0) { if (det <= 1e-9) continue; }
+          else if (sd === 1) { if (det >= -1e-9) continue; }
+          else if (det > -1e-9 && det < 1e-9) continue;
+          var inv = 1 / det;
+          var tx = ox - ax, ty = oy - ay, tz = oz - az;
+          var u = (tx * px + ty * py + tz * pz) * inv;
+          if (u < 0 || u > 1) continue;
+          var qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+          var v = (ux * qx + uy * qy + uz * qz) * inv;
+          if (v < 0 || u + v > 1) continue;
+          var tt = (e2x * qx + e2y * qy + e2z * qz) * inv;
+          if (tt > 1e-6 && tt < limit) return true;
+        }
+      } else {
+        stack[sp++] = nR[node];
+        stack[sp++] = left;
+      }
     }
     return false;
+  }
+
+  function isHidden(pos) {
+    scene.updateMatrixWorld(true);
+    return markerHidden(pos, markerTree());
   }
 
   /* =======================================================================
