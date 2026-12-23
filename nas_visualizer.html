@@ -106,9 +106,34 @@
   .slot.drop{border-color:rgba(52,211,153,.7);background:rgba(6,78,59,.32)}
   .slot.drop .slot-u{color:#a7f3d0;border-color:rgba(52,211,153,.55)}
   .note{font-size:10.5px;color:#475569;line-height:1.5;margin:4px 2px 0}
-  #cable-reset{margin:6px 2px 0;padding:5px 10px;border-radius:7px;cursor:pointer;font-size:10.5px;font-weight:600;
+  #cable-reset,#eth-apply-all{margin:6px 2px 0;padding:5px 10px;border-radius:7px;cursor:pointer;font-size:10.5px;font-weight:600;
     background:rgba(15,23,42,.7);border:1px solid rgba(148,163,184,.25);color:#94a3b8;align-self:flex-start}
-  #cable-reset:hover{color:#f8fafc;border-color:rgba(56,189,248,.6)}
+  #cable-reset:hover,#eth-apply-all:hover{color:#f8fafc;border-color:rgba(56,189,248,.6)}
+
+  /* ---------- Ethernet cable color picker ---------- */
+  .eth-color{margin-top:8px;padding:8px 9px 9px;border:1px solid rgba(148,163,184,.14);border-radius:11px;
+    background:rgba(15,23,42,.42);display:flex;flex-direction:column;gap:6px}
+  .eth-color .panel-head{padding:0 0 2px}
+  .eth-color-row{display:flex;align-items:center;gap:11px}
+  .eth-wheel-wrap{position:relative;width:116px;height:116px;flex:none}
+  .eth-wheel{display:block;width:116px;height:116px;border-radius:50%;cursor:crosshair;touch-action:none;
+    box-shadow:0 0 0 1px rgba(148,163,184,.30),inset 0 0 0 1px rgba(255,255,255,.10)}
+  .eth-wheel:focus-visible{outline:2px solid rgba(56,189,248,.8);outline-offset:2px}
+  .eth-wheel-dot{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;pointer-events:none;
+    border:2px solid #fff;box-shadow:0 0 0 1.5px #0b1220,0 1px 5px rgba(0,0,0,.65)}
+  .eth-color-side{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
+  .eth-color-now{display:flex;align-items:center;gap:7px}
+  .eth-swatch{width:22px;height:22px;border-radius:6px;flex:none;border:1px solid rgba(255,255,255,.28);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.20)}
+  .eth-hex{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#cbd5e1;letter-spacing:.02em}
+  .eth-light-l{font-size:10px;color:#64748b;display:flex;justify-content:space-between;gap:6px}
+  #eth-light{width:100%;height:14px;margin:0;accent-color:#38bdf8;cursor:pointer}
+  .eth-presets{display:flex;flex-wrap:wrap;gap:5px}
+  .eth-preset{width:17px;height:17px;padding:0;border-radius:50%;cursor:pointer;border:1px solid rgba(255,255,255,.30);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+  .eth-preset:hover{border-color:#f8fafc}
+  .eth-preset.on{box-shadow:0 0 0 2px #0a1220,0 0 0 3.5px #38bdf8}
+  .eth-color #eth-apply-all{margin:0;align-self:flex-start}
 
   /* ---------- rack bar (above the 3D stage) ---------- */
   .rack-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;
@@ -223,6 +248,23 @@
             <input id="cfg-import" type="file" accept=".json,application/json" style="display:none">
           </div>
           <div class="note" id="cfg-status" role="status"></div>
+          <div class="eth-color" id="eth-color">
+            <div class="panel-head"><span>Ethernet cable color</span><span id="eth-color-for">new cables</span></div>
+            <div class="eth-color-row">
+              <div class="eth-wheel-wrap">
+                <canvas id="eth-wheel" class="eth-wheel" width="240" height="240" role="slider" tabindex="0" aria-label="Ethernet cable hue and saturation"></canvas>
+                <span class="eth-wheel-dot" id="eth-wheel-dot"></span>
+              </div>
+              <div class="eth-color-side">
+                <div class="eth-color-now"><span class="eth-swatch" id="eth-swatch"></span><span class="eth-hex" id="eth-hex">#2A5CC8</span></div>
+                <label class="eth-light-l" for="eth-light">Lightness <span id="eth-light-v">47%</span></label>
+                <input type="range" id="eth-light" min="0" max="100" step="1" value="47">
+                <div class="eth-presets" id="eth-presets"></div>
+              </div>
+            </div>
+            <button type="button" id="eth-apply-all" title="Give every Ethernet cable this color">Apply to all Ethernet cables</button>
+            <div class="note" style="margin:0">Drag in the wheel to pick a hue and how strong it is; use Lightness for dark or pale shades. Click an Ethernet cable in the 3D view to select it: the wheel then changes that cable only. With no Ethernet cable selected, the wheel sets the color for new cables.</div>
+          </div>
           <div class="panel-head" style="padding-top:10px"><span>Slots</span><span id="slot-rack">Rack 1</span></div>
           <div id="slot-list" style="display:flex;flex-direction:column;gap:4px"></div>
           <div class="note">▲ ▼ move an item up or down by one U (or to the next free slot if the next U is taken). Front / Back puts the item on the front or the back of the rack. A front item and a back item can share the same U slots when their depths fit together inside the frame (for example two 52Pi mounts, 92 + 92 mm, in one 2U space; the switch sits on a full-depth shelf, so nothing shares its U slots). Drag an item in the 3D view to move it within its rack or to another rack. Drag it onto the trash can, or press ✕, to remove it. Cables stay plugged in.</div>
@@ -411,21 +453,108 @@
   var cableMat = new THREE.MeshStandardMaterial({ color: srgb(0x16171a), roughness: 0.56, metalness: 0.0, envMapIntensity: 0.55 });
   var plugMat = new THREE.MeshStandardMaterial({ color: srgb(0x1a1b1f), roughness: 0.50, metalness: 0.0, envMapIntensity: 0.6 });
   var usbcMat = new THREE.MeshStandardMaterial({ color: srgb(0xb2b8c0), roughness: 0.30, metalness: 1.0, envMapIntensity: 0.9 });
-  var ethCableMat = new THREE.MeshStandardMaterial({ color: srgb(0x2a5cc8), roughness: 0.50, metalness: 0.0, envMapIntensity: 0.55 });
-  var ethPlugMat = new THREE.MeshStandardMaterial({ color: srgb(0xa9bfdc), roughness: 0.35, metalness: 0.05, envMapIntensity: 0.8 });
+  /* Ethernet patch cables: slim colored jacket, clear RJ45 connector, colored insert and snagless boot, gold pins */
+  var ETH_DEFAULT_HEX = 0x2a5cc8;
+  var ETH_PRESETS = [
+    { name: 'Black', hex: 0x16171a }, { name: 'Blue', hex: 0x2a5cc8 }, { name: 'Purple', hex: 0x7d5aa6 },
+    { name: 'White', hex: 0xe8eaee }, { name: 'Grey', hex: 0x6b7280 }, { name: 'Green', hex: 0x1f9d55 },
+    { name: 'Yellow', hex: 0xe0b422 }, { name: 'Red', hex: 0xc8322b }
+  ];
+  var ethPick = hexToHsl(ETH_DEFAULT_HEX), ethPickHex = ETH_DEFAULT_HEX;
+  var ethClearMat = new THREE.MeshPhysicalMaterial({
+    color: srgb(0xe8f1ff), transparent: true, opacity: 0.36, roughness: 0.05, metalness: 0.0,
+    clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 2.1, depthWrite: false
+  });
+  var ethPinMat = new THREE.MeshStandardMaterial({ color: srgb(0xd9a441), roughness: 0.26, metalness: 1.0, envMapIntensity: 1.25 });
+  var ethPalCache = {};
+
+  function hex6(hex) { var s = ((hex | 0) & 0xffffff).toString(16); return '000000'.slice(s.length) + s; }
+  function cssHex(hex) { return '#' + hex6(hex).toUpperCase(); }
+  function hexToHsl(hex) {
+    var r = ((hex >> 16) & 255) / 255, g = ((hex >> 8) & 255) / 255, b = (hex & 255) / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, h = 0, s = 0, d = mx - mn;
+    if (d > 1e-9) {
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    return { h: h, s: s, l: l };
+  }
+  function hslToHex(h, s, l) {
+    h = ((h % 360) + 360) % 360;
+    s = Math.max(0, Math.min(1, s)); l = Math.max(0, Math.min(1, l));
+    var c = (1 - Math.abs(2 * l - 1)) * s, hp = h / 60, x = c * (1 - Math.abs(hp % 2 - 1)), m = l - c / 2;
+    var r = 0, g = 0, b = 0;
+    if (hp < 1) { r = c; g = x; } else if (hp < 2) { r = x; g = c; }
+    else if (hp < 3) { g = c; b = x; } else if (hp < 4) { g = x; b = c; }
+    else if (hp < 5) { r = x; b = c; } else { r = c; b = x; }
+    function ch(v) { return Math.max(0, Math.min(255, Math.round((v + m) * 255))); }
+    return (ch(r) << 16) | (ch(g) << 8) | ch(b);
+  }
+  /* one pair of materials (normal, selected) per cable color, shared by the jacket, boot and insert */
+  function ethPal(hex) {
+    hex = hex & 0xffffff;
+    var p = ethPalCache[hex];
+    if (p) return p;
+    var base = srgb(hex);
+    var norm = new THREE.MeshStandardMaterial({ color: base.clone(), roughness: 0.40, metalness: 0.0, envMapIntensity: 0.72 });
+    var hi = base.clone().lerp(new THREE.Color(1, 1, 1), 0.25);
+    var em = base.clone().lerp(srgb(0x5a94f5), 0.6).multiplyScalar(0.45);
+    var sel = new THREE.MeshStandardMaterial({ color: hi, roughness: 0.34, metalness: 0.0, envMapIntensity: 0.9, emissive: em });
+    p = { norm: norm, sel: sel };
+    ethPalCache[hex] = p;
+    return p;
+  }
+  function mergeGeos(list) {
+    var pos = [], nor = [], i, g, p, n, k;
+    for (i = 0; i < list.length; i++) {
+      g = list[i].index ? list[i].toNonIndexed() : list[i];
+      p = g.attributes.position.array; n = g.attributes.normal.array;
+      for (k = 0; k < p.length; k++) { pos.push(p[k]); nor.push(n[k]); }
+    }
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    return out;
+  }
+  function ethBox(w, h, d, x, y, z) { var g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return g; }
+  /* plug geometry in local space: +Z points out of the port; origin sits at the port opening */
+  var ethPlugGeoSet = (function () {
+    var latch = new THREE.BoxGeometry(5.2, 1.05, 13.5);
+    latch.rotateX(-0.07);
+    latch.translate(0, 4.9, 17.3);
+    var clear = mergeGeos([
+      ethBox(11.6, 7.2, 17.1, 0, 0, 7.65),      // long clear connector body
+      ethBox(9.8, 6.0, 2.4, 0, 0, -0.8),        // narrower nose that enters the jack
+      ethBox(12.6, 8.3, 2.6, 0, 0, 14.8),       // wider collar near the back
+      latch                                      // clear latch lever over the boot
+    ]);
+    var inset = ethBox(8.6, 4.8, 6.6, 0, 0, 11.6);      // colored insert seen through the rear half of the body
+    var pins = [], i;
+    for (i = 0; i < 8; i++) pins.push(ethBox(0.78, 0.45, 4.4, (i - 3.5) * 1.16, 3.42, 5.0));   // gold contacts behind the port opening
+    var pinGeo = mergeGeos(pins);
+    var prof = [
+      new THREE.Vector2(3.42, 16.2), new THREE.Vector2(3.62, 16.9), new THREE.Vector2(3.62, 18.0),
+      new THREE.Vector2(3.22, 18.6), new THREE.Vector2(3.50, 19.3), new THREE.Vector2(3.50, 20.5),
+      new THREE.Vector2(3.12, 21.1), new THREE.Vector2(3.36, 21.8), new THREE.Vector2(3.36, 23.1),
+      new THREE.Vector2(3.00, 24.1), new THREE.Vector2(2.95, 25.5)
+    ];
+    var boot = new THREE.LatheGeometry(prof, 14);
+    boot.rotateX(Math.PI / 2);
+    return { clear: clear, inset: inset, pins: pinGeo, boot: boot };
+  })();
   var MARK_FREE = srgb(0x38bdf8);
   var MARK_OK = srgb(0x34d399);
   var MARK_ETH = srgb(0xf59e0b);
   var plugGeo = new THREE.BoxGeometry(18, 24, 16);
   var usbcTipGeo = new THREE.BoxGeometry(12, 7, 10);
   var usbcBootGeo = new THREE.BoxGeometry(10, 6, 12);
-  var ethPlugGeo = new THREE.BoxGeometry(11.6, 8.0, 15);
-  var ethBootGeo = new THREE.BoxGeometry(8.6, 6.2, 11);
   var RING_R = 6.2;
   var ringGeo = new THREE.TorusGeometry(RING_R, 1.3, 8, 24);
   var ethRingGeo = new THREE.TorusGeometry(RING_R, 0.85, 8, 24);
   var cableSelMat = new THREE.MeshStandardMaterial({ color: srgb(0x383c44), roughness: 0.44, metalness: 0.0, envMapIntensity: 0.7 });
-  var ethCableSelMat = new THREE.MeshStandardMaterial({ color: srgb(0x5a94f5), roughness: 0.42, metalness: 0.0, envMapIntensity: 0.7, emissive: srgb(0x0c2f74) });
   var gripGeo = new THREE.SphereGeometry(3.6, 14, 10);
   var gripMat = new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95, depthTest: false });
   var gripActiveMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 1.0, depthTest: false });
@@ -1513,7 +1642,8 @@
     el('cable-note').textContent = 'Power cables plugged in: ' + n + '. Ethernet cables connected: ' + ne + '.' +
       ' Power (cyan rings): drag a plug from a PDU outlet to a power input. Every PDU has 8 outlets (the pigtails at the back of the PDU; turn to the Rear view). Power inputs: 4 USB-C ports on each 52Pi mount (front), the DC 12 V jack on the back of the fan panel, the DC 54 V jack on the back of the switch, and the USB-C power input on the back of the touchscreen monitor.' +
       ' Ethernet (amber rings): drag from one port to another. Ports: the 8 RJ45 ports on the front of each switch, the 4 Ethernet jacks on each 52Pi mount, and the 7 LAN ports on the back of the router (4× 2.5G, 1× 1G, 2× 10G).' +
-      ' Drag a plugged end to move it or pull it out.';
+      ' Drag a plugged end to move it or pull it out.' +
+      ' Ethernet cables are patch cables with clear RJ45 connectors: use the color wheel to pick their color. Click an Ethernet cable to recolor it, or pick a color for new cables.';
   }
 
   function updateCableMgmtNote() {
@@ -1757,12 +1887,13 @@
   }
   /* opposite-facing ports (one faces the back, one the front): the cable leaves each port along its facing, runs around the
      side of the rack (never through the rack body) and comes in to the other port */
-  function oppositeCurve(pa, pb, ua, ub, sa, sb, bounds) {
+  function oppositeCurve(pa, pb, ua, ub, sa, sb, bounds, stub) {
     if (ua === ub) return null;
     if (!(ua * pa.z > 40 && ub * pb.z > 40 && Math.abs(pa.z - pb.z) > 80)) return null;   // both ports must face out of opposite rack faces
     var sz = (((sa == null ? 1 : sa) + (sb == null ? 1 : sb)) >= 0 ? 1 : -1);
-    var a1 = pa.clone().add(new THREE.Vector3(0, 0, 16 * ua));
-    var b1 = pb.clone().add(new THREE.Vector3(0, 0, 16 * ub));
+    var st = stub || 16;
+    var a1 = pa.clone().add(new THREE.Vector3(0, 0, st * ua));
+    var b1 = pb.clone().add(new THREE.Vector3(0, 0, st * ub));
     var xo = bounds ? (sz > 0 ? bounds.x1 + 24 : bounds.x0 - 24) : (sz > 0 ? Math.max(pa.x, pb.x) + 140 : Math.min(pa.x, pb.x) - 140);
     var dz = b1.z - a1.z;
     var sag = Math.min(56, 12 + Math.abs(dz) * 0.12);
@@ -1847,14 +1978,14 @@
     var outA = c.o ? epOut(c.o) : -sb, outB = c.p ? epOut(c.p) : sa;
     if (c.eth) {
       var ec = c.pts ? manualCurve(c, pa, pb) : ethCurve(pa, pb, c.seed, sa, sb, outA, outB, epRackBounds(c.o, c.p));
-      var eg = new THREE.TubeGeometry(ec, c.pts ? Math.min(240, Math.max(72, 24 * (c.pts.length + 4))) : 48, 2.6, 8, false);
+      var eg = new THREE.TubeGeometry(ec, c.pts ? Math.min(240, Math.max(72, 24 * (c.pts.length + 4))) : 48, 2.8, 10, false);
       c.curve = ec;
       c.mesh.geometry.dispose();
       c.mesh.geometry = eg;
-      c.plugA.position.set(pa.x, pa.y, pa.z + 7.0 * outA);
-      c.bootA.position.set(pa.x, pa.y, pa.z + 16.0 * outA);
-      c.plugB.position.set(pb.x, pb.y, pb.z + 7.0 * outB);
-      c.bootB.position.set(pb.x, pb.y, pb.z + 16.0 * outB);
+      c.plugA.position.set(pa.x, pa.y, pa.z);
+      c.plugA.rotation.y = outA < 0 ? Math.PI : 0;
+      c.plugB.position.set(pb.x, pb.y, pb.z);
+      c.plugB.rotation.y = outB < 0 ? Math.PI : 0;
       updateGrips(c);
       return;
     }
@@ -1911,16 +2042,17 @@
   function cableStub(c, p, atA) {
     var ep = atA ? (c.o || c.p) : (c.p || c.o);   // a free end being dragged uses the plugged end
     if (!ep) return p.clone().add(new THREE.Vector3(0, 0, 16));
-    return p.clone().add(new THREE.Vector3(0, 0, 16 * epOut(ep)));   // the cable leaves a port along the way the port faces
+    var st = c.eth ? 25 : 16;                     // an Ethernet patch cable leaves straight through its boot
+    return p.clone().add(new THREE.Vector3(0, 0, st * epOut(ep)));   // the cable leaves a port along the way the port faces
   }
 
   function ethCurve(pa, pb, seed, sa, sb, oa, ob, bounds) {
     var ua = oa == null ? 1 : oa, ub = ob == null ? 1 : ob;
     var sz = (ua === ub) ? ua : (((sa == null ? 1 : sa) + (sb == null ? 1 : sb)) >= 0 ? 1 : -1);      // hangs toward the side the ports face, or the side of the rack
-    var oc = oppositeCurve(pa, pb, ua, ub, sa, sb, bounds);      // one port faces the back and one the front: go around the side of the rack
+    var oc = oppositeCurve(pa, pb, ua, ub, sa, sb, bounds, 25);   // one port faces the back and one the front: go around the side of the rack
     if (oc) return oc;
-    var a1 = pa.clone().add(new THREE.Vector3(0, 0, 16 * ua));
-    var b1 = pb.clone().add(new THREE.Vector3(0, 0, 16 * ub));
+    var a1 = pa.clone().add(new THREE.Vector3(0, 0, 25 * ua));
+    var b1 = pb.clone().add(new THREE.Vector3(0, 0, 25 * ub));
     var chord = a1.distanceTo(b1);
     var sag = Math.min(80, 10 + chord * 0.16);
     var bow = 15 + chord * 0.05 + ((seed || 0) % 3) * 3.0;
@@ -2053,9 +2185,14 @@
     [prev, c].forEach(function (x) {
       if (!x) return;
       var sel = x === selectedCable;
-      x.mesh.material = x.eth ? (sel ? ethCableSelMat : ethCableMat) : (sel ? cableSelMat : cableMat);
+      if (x.eth) {
+        var p = ethPal(x.color != null ? x.color : ETH_DEFAULT_HEX);
+        x.tint.forEach(function (m) { m.material = sel ? p.sel : p.norm; });
+      } else x.mesh.material = sel ? cableSelMat : cableMat;
       updateGrips(x);
     });
+    if (c && c.eth) { ethPick = hexToHsl(c.color); ethPickHex = c.color & 0xffffff; }
+    syncEthColorUI();
     updateCableMgmtNote();
   }
 
@@ -2203,16 +2340,39 @@
     }
   }
 
+  function makeEthPlug(tintMat) {
+    var g = new THREE.Group();
+    var clear = new THREE.Mesh(ethPlugGeoSet.clear, ethClearMat);
+    clear.castShadow = false;
+    var pins = new THREE.Mesh(ethPlugGeoSet.pins, ethPinMat);
+    pins.castShadow = false;
+    var inset = new THREE.Mesh(ethPlugGeoSet.inset, tintMat);
+    var boot = new THREE.Mesh(ethPlugGeoSet.boot, tintMat);
+    inset.castShadow = true; boot.castShadow = true;
+    g.add(clear, pins, inset, boot);
+    g.userData.tint = [inset, boot];
+    return g;
+  }
+
+  function ethRecolor(c, hex) {
+    if (!c || !c.eth) return;
+    c.color = hex & 0xffffff;
+    var p = ethPal(c.color), sel = c === selectedCable;
+    c.tint.forEach(function (m) { m.material = sel ? p.sel : p.norm; });
+  }
+
   function makeCable(eth) {
-    var c = { o: null, p: null, drag: null, snap: null, eth: !!eth, seed: cables.length, meshes: [], pts: null, clip: null, grips: [], curve: null };
-    c.mesh = new THREE.Mesh(new THREE.BufferGeometry(), eth ? ethCableMat : cableMat);
+    var c = { o: null, p: null, drag: null, snap: null, eth: !!eth, color: ETH_DEFAULT_HEX, seed: cables.length, meshes: [], tint: [], pts: null, clip: null, grips: [], curve: null };
     if (eth) {
-      c.plugA = new THREE.Mesh(ethPlugGeo, ethPlugMat);
-      c.bootA = new THREE.Mesh(ethBootGeo, ethPlugMat);
-      c.plugB = new THREE.Mesh(ethPlugGeo, ethPlugMat);
-      c.bootB = new THREE.Mesh(ethBootGeo, ethPlugMat);
-      c.meshes.push(c.mesh, c.plugA, c.bootA, c.plugB, c.bootB);
+      c.color = ethPickHex & 0xffffff;
+      var p0 = ethPal(c.color);
+      c.mesh = new THREE.Mesh(new THREE.BufferGeometry(), p0.norm);
+      c.plugA = makeEthPlug(p0.norm);
+      c.plugB = makeEthPlug(p0.norm);
+      c.tint = [c.mesh, c.plugA.userData.tint[0], c.plugA.userData.tint[1], c.plugB.userData.tint[0], c.plugB.userData.tint[1]];
+      c.meshes.push(c.mesh, c.plugA, c.plugB);
     } else {
+      c.mesh = new THREE.Mesh(new THREE.BufferGeometry(), cableMat);
       c.plug = new THREE.Mesh(plugGeo, plugMat);
       c.tip = new THREE.Mesh(usbcTipGeo, usbcMat);
       c.boot = new THREE.Mesh(usbcBootGeo, plugMat);
@@ -2291,7 +2451,7 @@
 
   function removeCable(c) {
     if (c.pts) for (var k = 0; k < c.pts.length; k++) detachClip(c, k);
-    if (selectedCable === c) selectedCable = null;
+    if (selectedCable === c) { selectedCable = null; syncEthColorUI(); }
     if (cableMove && cableMove.c === c) { cableMove = null; refreshSnapGlow(); }
     if (cableDrag && cableDrag.cable === c) { cableDrag = null; stageEl.style.cursor = ''; }
     if (c.o && c.o.cable === c) c.o.cable = null;
@@ -2606,6 +2766,11 @@
       if (eth ? (epOwner[o] !== 'eth' || epOwner[p] !== 'eth') : (epOwner[o] !== 'outlet' || epOwner[p] !== 'port')) return null;
       usedEp[o] = 1; usedEp[p] = 1;
       var out = { eth: eth, o: o, p: p, seed: cfgNum(sc.seed) ? Math.floor(sc.seed) : c };
+      if (eth && sc.col != null) {
+        if (typeof sc.col !== 'string' || !/^[0-9a-fA-F]{6}$/.test(sc.col)) return null;
+        var colv = parseInt(sc.col, 16) & 0xffffff;
+        if (colv !== ETH_DEFAULT_HEX) out.col = hex6(colv);      // default blue stays unwritten
+      }
       if (sc.pts != null) {
         if (!Array.isArray(sc.pts) || sc.pts.length < 1 || sc.pts.length > 200) return null;
         out.pts = []; out.clip = [];
@@ -2660,6 +2825,7 @@
     cables.forEach(function (c) {
       if (!c.o || !c.p) return;
       var e = { eth: c.eth ? 1 : 0, o: epCfgId(c.o), p: epCfgId(c.p), seed: c.seed };
+      if (c.eth && (c.color & 0xffffff) !== ETH_DEFAULT_HEX) e.col = hex6(c.color);
       if (c.pts) {
         e.pts = c.pts.map(function (p) { return [cfgRound3(p.x), cfgRound3(p.y), cfgRound3(p.z)]; });
         e.clip = c.clip.map(function (h) {
@@ -2716,6 +2882,7 @@
       layout.cables.forEach(function (sc) {
         var c = makeCable(!!sc.eth);
         c.seed = sc.seed;
+        if (c.eth) ethRecolor(c, sc.col != null ? parseInt(sc.col, 16) : ETH_DEFAULT_HEX);
         c.o = epForCfg(sc.o);
         c.p = epForCfg(sc.p);
         if (!c.o || !c.p) { removeCable(c); return; }
@@ -4369,6 +4536,123 @@
   el('cable-reset').addEventListener('click', function () {
     resetAllCablePaths();
   });
+
+  /* ---------- Ethernet cable color picker: hue/saturation wheel + lightness slider + presets ---------- */
+  var ethWheelDrag = null;
+  function drawEthWheel() {
+    var cv = el('eth-wheel');
+    if (!cv) return;
+    var W = cv.width, cx = W / 2, cy = W / 2, R = W / 2 - 1;
+    var g = cv.getContext('2d'), img = g.createImageData(W, W), d = img.data, k = 0;
+    for (var y = 0; y < W; y++) {
+      for (var x = 0; x < W; x++, k += 4) {
+        var dx = x + 0.5 - cx, dy = y + 0.5 - cy, rr = Math.sqrt(dx * dx + dy * dy);
+        if (rr > R) { d[k + 3] = 0; continue; }
+        var hh = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+        var col = hslToHex(hh, Math.min(1, rr / R), 0.5);
+        d[k] = (col >> 16) & 255; d[k + 1] = (col >> 8) & 255; d[k + 2] = col & 255; d[k + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }
+
+  function syncEthColorUI() {
+    var wheel = el('eth-wheel');
+    if (!wheel) return;
+    var h = ethPick.h * Math.PI / 180, r = ethPick.s * 46.5;
+    var dot = el('eth-wheel-dot');
+    dot.style.left = (50 + r * Math.cos(h)).toFixed(2) + '%';
+    dot.style.top = (50 + r * Math.sin(h)).toFixed(2) + '%';
+    el('eth-swatch').style.background = cssHex(ethPickHex);
+    el('eth-hex').textContent = cssHex(ethPickHex);
+    var lt = Math.round(ethPick.l * 100);
+    el('eth-light').value = lt;
+    el('eth-light-v').textContent = lt + '%';
+    el('eth-color-for').textContent = (selectedCable && selectedCable.eth) ? 'selected cable' : 'new cables';
+    wheel.setAttribute('aria-valuetext', cssHex(ethPickHex));
+    var btns = document.querySelectorAll('.eth-preset');
+    for (var i = 0; i < btns.length; i++) {
+      var on = (parseInt(btns[i].dataset.hex, 16) === (ethPickHex & 0xffffff));
+      btns[i].classList.toggle('on', on);
+    }
+  }
+
+  function ethPickApply(exactHex) {
+    var hex = exactHex != null ? (exactHex & 0xffffff) : hslToHex(ethPick.h, ethPick.s, ethPick.l);
+    ethPickHex = hex;
+    if (selectedCable && selectedCable.eth) ethRecolor(selectedCable, hex);
+    syncEthColorUI();
+  }
+
+  function ethPickSetHex(hex) {
+    ethPick = hexToHsl(hex);
+    ethPickApply(hex);
+  }
+
+  function ethWheelAt(e) {
+    var cv = el('eth-wheel'), rect = cv.getBoundingClientRect();
+    var nx = (e.clientX - (rect.left + rect.width / 2)) / Math.max(1, rect.width / 2);
+    var ny = (e.clientY - (rect.top + rect.height / 2)) / Math.max(1, rect.height / 2);
+    var d = Math.hypot(nx, ny);
+    if (d > 1) { nx /= d; ny /= d; d = 1; }
+    ethPick.h = (Math.atan2(ny, nx) * 180 / Math.PI + 360) % 360;
+    ethPick.s = d;
+    ethPickApply();
+  }
+
+  function initEthColorUI() {
+    var wheel = el('eth-wheel');
+    if (!wheel) return;
+    drawEthWheel();
+    var box = el('eth-presets');
+    ETH_PRESETS.forEach(function (p) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'eth-preset';
+      b.style.background = cssHex(p.hex);
+      b.dataset.hex = hex6(p.hex);
+      b.title = p.name + ' · ' + cssHex(p.hex);
+      b.setAttribute('aria-label', p.name + ' cable color');
+      b.addEventListener('click', function () { ethPickSetHex(p.hex); });
+      box.appendChild(b);
+    });
+    wheel.addEventListener('pointerdown', function (e) {
+      ethWheelDrag = e.pointerId;
+      try { wheel.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+      ethWheelAt(e);
+      e.preventDefault();
+    });
+    wheel.addEventListener('pointermove', function (e) {
+      if (ethWheelDrag !== e.pointerId) return;
+      ethWheelAt(e);
+      e.preventDefault();
+    });
+    function wheelEnd(e) { if (ethWheelDrag === e.pointerId) ethWheelDrag = null; }
+    wheel.addEventListener('pointerup', wheelEnd);
+    wheel.addEventListener('pointercancel', wheelEnd);
+    wheel.addEventListener('keydown', function (e) {
+      var dh = 0, ds = 0;
+      if (e.key === 'ArrowLeft') dh = -4;
+      else if (e.key === 'ArrowRight') dh = 4;
+      else if (e.key === 'ArrowUp') ds = 0.06;
+      else if (e.key === 'ArrowDown') ds = -0.06;
+      else return;
+      e.preventDefault();
+      ethPick.h = (ethPick.h + dh + 360) % 360;
+      ethPick.s = Math.max(0, Math.min(1, ethPick.s + ds));
+      ethPickApply();
+    });
+    el('eth-light').addEventListener('input', function () {
+      ethPick.l = Math.max(0, Math.min(1, (parseFloat(this.value) || 0) / 100));
+      ethPickApply();
+    });
+    el('eth-apply-all').addEventListener('click', function () {
+      cables.forEach(function (c) { if (c.eth && c.o && c.p) ethRecolor(c, ethPickHex); });
+      syncEthColorUI();
+    });
+    syncEthColorUI();
+  }
+  initEthColorUI();
 
   /* ---------- UI ---------- */
   document.querySelectorAll('#view-buttons button').forEach(function (b) {
